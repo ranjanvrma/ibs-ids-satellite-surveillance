@@ -1,46 +1,47 @@
-import { Routes, Route } from 'react-router-dom'
-import Sidebar   from './components/Sidebar'
-import LiveClock from './components/LiveClock'
-import Overview  from './pages/Overview'
+import { useEffect } from 'react'
+import { Routes, Route, useLocation, Navigate } from 'react-router-dom'
+import { motion } from 'motion/react'
+import { Sidebar, TopBar, MobileNav, NAV } from './components/Shell'
+import Overview from './pages/Overview'
 import Satellite from './pages/Satellite'
 import VideoPage from './pages/Video'
 
 export default function App() {
+  const location = useLocation()
+
+  useEffect(() => {
+    window.scrollTo({ top: 0 })
+    const page = NAV.find(n => n.to === location.pathname)
+    document.title = page && page.to !== '/' ? `${page.label} · IBS·IDS` : 'IBS·IDS · Command Center'
+  }, [location.pathname])
+
   return (
-    <div style={{ display:'flex', minHeight:'100vh', background:'var(--md-bg)' }}>
+    <div className="min-h-dvh">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-accent focus:px-3 focus:py-2 focus:text-bg">
+        Skip to content
+      </a>
       <Sidebar />
-      <div style={{ marginLeft:240, flex:1, display:'flex', flexDirection:'column', minHeight:'100vh' }}>
-        {/* Top App Bar */}
-        <header style={{
-          position:'sticky', top:0, zIndex:30,
-          height:64, display:'flex', alignItems:'center', justifyContent:'space-between',
-          padding:'0 32px',
-          background:'rgba(15,17,23,0.85)',
-          backdropFilter:'blur(20px) saturate(180%)',
-          WebkitBackdropFilter:'blur(20px) saturate(180%)',
-          borderBottom:'1px solid var(--md-outline)',
-        }}>
-          <div style={{ display:'flex', alignItems:'center', gap:12 }}>
-            <span style={{ fontSize:13, fontWeight:500, color:'var(--md-on-surface-var)', letterSpacing:'0.01em' }}>
-              Intelligent Border Surveillance · IDS
-            </span>
-            <span style={{
-              fontSize:11, fontWeight:500,
-              background:'var(--md-s3)', border:'1px solid var(--md-outline)',
-              borderRadius:6, padding:'2px 8px',
-              color:'var(--md-on-surface-var)',
-            }}>v1.3.0</span>
-          </div>
-          <LiveClock />
-        </header>
-        <main style={{ flex:1, padding:'32px 40px 48px', maxWidth:1400 }}>
-          <Routes>
-            <Route path="/"          element={<Overview />}  />
-            <Route path="/satellite" element={<Satellite />} />
-            <Route path="/video"     element={<VideoPage />} />
-          </Routes>
+      <div className="flex min-h-dvh min-w-0 flex-col md:pl-[76px] lg:pl-[248px]">
+        <TopBar />
+        <main id="main" className="mx-auto w-full min-w-0 max-w-[1320px] flex-1 px-4 pb-28 pt-6 sm:px-6 sm:pt-8 md:pb-12 lg:px-10">
+          {/* Enter-only transition: exit animations on route change can stall
+              when the outgoing page has its own presence/layout animations. */}
+          <motion.div
+            key={location.pathname}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <Routes location={location}>
+              <Route path="/"          element={<Overview />} />
+              <Route path="/satellite" element={<Satellite />} />
+              <Route path="/video"     element={<VideoPage />} />
+              <Route path="*"          element={<Navigate to="/" replace />} />
+            </Routes>
+          </motion.div>
         </main>
       </div>
+      <MobileNav />
     </div>
   )
 }

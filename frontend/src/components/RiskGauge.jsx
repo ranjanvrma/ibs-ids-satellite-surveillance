@@ -1,60 +1,60 @@
-import { useEffect, useState } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
+import { levelOf, TONE } from '../lib/risk'
+import { AnimatedNumber, Chip } from './ui'
 
-const LEVELS = {
-  'NORMAL':              { color:'#6dd58c', label:'Normal',             chipClass:'m3-chip-green'  },
-  'SUBJECT DETECTED':    { color:'#f6c90e', label:'Subject Detected',   chipClass:'m3-chip-yellow' },
-  'SUSPICIOUS BEHAVIOR': { color:'#ffb77a', label:'Suspicious',         chipClass:'m3-chip-orange' },
-  'HIGH THREAT':         { color:'#ff5449', label:'High Threat',        chipClass:'m3-chip-red'    },
-  'CRITICAL ALARM':      { color:'#ff5449', label:'Critical Alarm',     chipClass:'m3-chip-red'    },
-}
-
-export default function RiskGauge({ score = 0, level = 'NORMAL', size = 140 }) {
-  const [animated, setAnimated] = useState(0)
-  const cfg = LEVELS[level] || LEVELS['NORMAL']
-  const r = 46
+/**
+ * 270° arc gauge. Threshold ticks mark the 35 / 60 / 85 level boundaries
+ * used by the backend's RiskFusionEngine.
+ */
+export default function RiskGauge({ score = 0, level = 'NORMAL' }) {
+  const reduce = useReducedMotion()
+  const cfg = levelOf(level)
+  const r = 80
   const circ = 2 * Math.PI * r
-  const offset = circ - (animated / 100) * circ
+  const arc = circ * 0.75
+  const pct = Math.max(0, Math.min(100, score)) / 100
 
-  useEffect(() => {
-    const t = setTimeout(() => setAnimated(score), 100)
-    return () => clearTimeout(t)
-  }, [score])
+  const tick = v => {
+    const a = (135 + 270 * (v / 100)) * (Math.PI / 180)
+    return { x1: 100 + 68 * Math.cos(a), y1: 100 + 68 * Math.sin(a), x2: 100 + 74 * Math.cos(a), y2: 100 + 74 * Math.sin(a) }
+  }
 
   return (
-    <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:10 }}>
-      <svg width={size} height={size} viewBox="0 0 104 104">
-        {/* Glow bg */}
-        <circle cx="52" cy="52" r="52" fill={`${cfg.color}08`} />
-        {/* Track */}
-        <circle cx="52" cy="52" r={r} fill="none"
-          stroke="rgba(255,255,255,0.06)" strokeWidth="7" />
-        {/* Arc */}
-        <circle cx="52" cy="52" r={r} fill="none"
-          stroke={cfg.color}
-          strokeWidth="7"
-          strokeDasharray={circ}
-          strokeDashoffset={offset}
-          strokeLinecap="round"
-          style={{
-            transformOrigin:'52px 52px',
-            transform:'rotate(-90deg)',
-            transition:'stroke-dashoffset 1.2s cubic-bezier(0.34,1.56,0.64,1), stroke 0.4s ease',
-            filter:`drop-shadow(0 0 8px ${cfg.color}88)`,
-          }}
-        />
-        {/* Score */}
-        <text x="52" y="48" textAnchor="middle" fill="var(--md-text)"
-          style={{ fontFamily:'Outfit,sans-serif', fontSize:24, fontWeight:700 }}>
-          {animated}
-        </text>
-        <text x="52" y="60" textAnchor="middle" fill="var(--md-text-dim)"
-          style={{ fontFamily:"'JetBrains Mono',monospace", fontSize:8 }}>
-          / 100
-        </text>
-      </svg>
-      <span className={`m3-chip ${cfg.chipClass}`} style={{ fontSize:11 }}>
-        {cfg.label}
-      </span>
+    <div className="flex flex-col items-center">
+      <div className="relative w-full max-w-[220px]">
+        <svg viewBox="0 0 200 200" className="w-full" role="img" aria-label={`Risk score ${score} of 100, ${cfg.label}`}>
+          <defs>
+            <filter id="gauge-glow" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="4" />
+            </filter>
+          </defs>
+          <g transform="rotate(135 100 100)">
+            <circle cx="100" cy="100" r={r} fill="none" stroke="rgb(255 255 255 / 0.06)" strokeWidth="12"
+                    strokeDasharray={`${arc} ${circ}`} strokeLinecap="round" />
+            {[0, 1].map(k => (
+              <motion.circle key={k} cx="100" cy="100" r={r} fill="none"
+                stroke={`rgb(${TONE[cfg.tone].rgb})`} strokeWidth="12" strokeLinecap="round"
+                strokeDasharray={`${arc} ${circ}`}
+                filter={k === 0 ? 'url(#gauge-glow)' : undefined}
+                opacity={k === 0 ? 0.5 : 1}
+                initial={{ strokeDashoffset: reduce ? arc * (1 - pct) : arc }}
+                animate={{ strokeDashoffset: arc * (1 - pct) }}
+                transition={{ duration: 1.3, ease: [0.22, 1, 0.36, 1], delay: 0.15 }} />
+            ))}
+          </g>
+          {[35, 60, 85].map(v => {
+            const p = tick(v)
+            return <line key={v} {...p} stroke="rgb(255 255 255 / 0.25)" strokeWidth="1.5" strokeLinecap="round" />
+          })}
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span className={`text-5xl font-semibold tracking-tight ${TONE[cfg.tone].text}`}>
+            <AnimatedNumber value={score} />
+          </span>
+          <span className="mt-1 font-mono text-[11px] text-faint">/ 100</span>
+        </div>
+      </div>
+      <Chip tone={cfg.tone} dot pulse={cfg.rank >= 3} className="-mt-3">{cfg.label}</Chip>
     </div>
   )
 }

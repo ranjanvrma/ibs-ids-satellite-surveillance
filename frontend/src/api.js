@@ -1,6 +1,18 @@
 // Override with VITE_API_BASE in frontend/.env.local (e.g. VITE_API_BASE=http://192.168.1.10:8000)
 export const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000'
 
+export async function getHealth() {
+  try {
+    const ctrl = new AbortController()
+    const t = setTimeout(() => ctrl.abort(), 4000)
+    const res = await fetch(`${BASE}/`, { signal: ctrl.signal })
+    clearTimeout(t)
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
 export async function getSatelliteMaps() {
   const res = await fetch(`${BASE}/satellite-maps`)
   if (!res.ok) throw new Error('Failed to fetch maps')
@@ -11,7 +23,7 @@ export async function analyzeSatellite(filename) {
   const res = await fetch(`${BASE}/analyze-satellite?filename=${encodeURIComponent(filename)}`, {
     method: 'POST',
   })
-  if (!res.ok) throw new Error('Satellite analysis failed')
+  if (!res.ok) throw new Error(res.status === 404 ? 'Image pair not found on the server' : 'Satellite analysis failed')
   return res.json()
   // { similarity_score, changes_detected, diff_image_url }
 }
@@ -40,7 +52,7 @@ export async function analyzeVideo(file, onProgress) {
       }
     }
 
-    xhr.onerror = () => reject(new Error('Network error'))
+    xhr.onerror = () => reject(new Error(`Network error — is the backend running at ${BASE}?`))
     xhr.send(formData)
   })
 }
