@@ -10,10 +10,11 @@ CLASS_NAMES = {
 }
 
 class LoiteringEngine:
-    def __init__(self, dist_thresh=50, time_thresh=5, max_trail=30):
+    def __init__(self, dist_thresh=50, time_thresh=5, max_trail=30, lost_grace_secs=1.0):
         self.dist_thresh    = dist_thresh
         self.time_thresh    = time_thresh   # seconds
         self.max_trail      = max_trail
+        self.lost_grace_secs = lost_grace_secs  # keep a track this long after it was last seen
         self.tracks         = {}
         self.intrusion_zone = None
         self.zone_log       = {}            # track_id → entry record
@@ -21,7 +22,7 @@ class LoiteringEngine:
         self.frame_idx      = 0            # current frame number
 
     def set_fps(self, fps):
-        self.fps = max(fps, 1)
+        self.fps = max(float(fps), 1.0)   # keep fractional FPS (e.g. 29.97)
 
     def set_intrusion_zone(self, frame_width, frame_height):
         pts = np.array([
@@ -49,6 +50,7 @@ class LoiteringEngine:
         active_ids       = []
 
         if detected_boxes is None or detected_boxes.id is None:
+            self._prune_lost(frame_idx)
             return loitering_data, class_counts
 
         for i in range(len(detected_boxes.id)):
@@ -108,9 +110,11 @@ class LoiteringEngine:
                     'start_frame': frame_idx,
                     'start_pos':   current_pos,
                     'trail':       [current_pos],
+                    'last_seen':   frame_idx,
                 }
             else:
                 data = self.tracks[track_id]
+                data['last_seen'] = frame_idx
                 data['trail'].append(current_pos)
                 if len(data['trail']) > self.max_trail:
                     data['trail'].pop(0)
@@ -125,8 +129,20 @@ class LoiteringEngine:
                 elif secs_still > self.time_thresh and in_zone:
                     loitering_data.append({'id': track_id, 'cls': cls_id})
 
-        self.tracks = {k: v for k, v in self.tracks.items() if k in active_ids}
+        self._prune_lost(frame_idx)
         return loitering_data, class_counts
+
+    def _prune_lost(self, frame_idx):
+        """Drop tracks unseen for longer than the grace period. A single missed
+        detection therefore no longer resets a subject's loitering timer."""
+        grace_frames = self.lost_grace_secs * self.fps
+        lost = [k for k, v in self.tracks.items() if frame_idx - v['last_seen'] > grace_frames]
+        for k in lost:
+            del self.tracks[k]
+            rec = self.zone_log.get(k)
+            if rec and rec['status'] == 'IN ZONE':
+                rec['exit_frame'] = frame_idx
+                rec['status']     = 'EXITED'
 
     def get_zone_log(self):
         return sorted(self.zone_log.values(), key=lambda x: x['entry_frame'])

@@ -104,8 +104,7 @@ ibs-ids-satellite-surveillance/
 │   └── src/
 │       ├── change_detection.py
 │       ├── loitering.py
-│       ├── risk_scoring.py
-│       └── utils.py
+│       └── risk_scoring.py
 │
 ├── frontend/
 │   ├── index.html
@@ -129,7 +128,7 @@ ibs-ids-satellite-surveillance/
 │       ├── im1/                 ← Baseline (before) images
 │       └── im2/                 ← Current (after) images
 │
-├── models/                      ← Place yolov8n.pt here (not tracked)
+├── models/                      ← Place yolov8n.pt here (not tracked; auto-downloaded if missing)
 ├── docs/
 │   └── architecture.md
 ├── .gitignore
@@ -168,7 +167,7 @@ Download YOLOv8n weights:
 ```bash
 python -c "from ultralytics import YOLO; YOLO('yolov8n.pt')"
 ```
-Move the downloaded `yolov8n.pt` into the `backend/` folder.
+Move the downloaded `yolov8n.pt` into the `models/` folder (the backend also accepts `backend/yolov8n.pt`, and Ultralytics downloads it automatically if neither exists).
 
 ### 3. Frontend setup
 
@@ -198,6 +197,19 @@ http://localhost:5173
 
 Both terminals must be running simultaneously.
 
+If the backend is not on `localhost:8000`, create `frontend/.env.local` with `VITE_API_BASE=http://<host>:8000`. To allow other frontend origins, set `IBS_CORS_ORIGINS` (comma-separated) before starting the backend.
+
+---
+
+## 📏 Evaluation
+
+```bash
+python backend/evaluate.py data/sample.mp4                 # measured stats only
+python backend/evaluate.py data/sample.mp4 labels.csv      # + accuracy / precision / recall
+```
+
+Pass the **raw** input video, not a processed output. Classification metrics and the confusion matrix are only produced from a hand-labelled CSV (`frame,loitering` with 1/0 per frame); without it, the script reports detection counts, track statistics and inference time only.
+
 ---
 
 ## 📊 Dataset Format
@@ -226,6 +238,14 @@ data/satellite/
 ---
 
 ## 📋 Changelog
+
+### Unreleased
+- `evaluate.py` now reports only measured metrics; accuracy/precision/recall require hand-labelled ground truth (removed hardcoded fallback numbers)
+- Restricted zone now uses resized-frame coordinates (was misplaced for non-640×360 videos)
+- Per-request tracker and risk state — no carry-over between uploads
+- Unique output video per request; endpoints no longer block the server while processing
+- Loitering timer survives brief missed detections; fractional FPS for timestamps
+- Satellite endpoint only accepts listed filenames; CORS restricted to the dev frontend
 
 ### v1.3.0
 - Video state persists across page navigation (VideoContext)

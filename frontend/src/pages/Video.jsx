@@ -2,9 +2,8 @@ import { useRef, useState, useEffect } from 'react'
 import { Video, Upload, Play, AlertTriangle, Users, Car, RefreshCw, ChevronRight, Download, Film, ShieldAlert, Clock, LogIn, LogOut } from 'lucide-react'
 import { useVideo } from '../context/VideoContext'
 import RiskGauge from '../components/RiskGauge'
-import { analyzeVideo } from '../api'
+import { analyzeVideo, BASE } from '../api'
 
-const BASE = 'http://localhost:8000'
 
 function levelColor(level) {
   if (level === 'CRITICAL ALARM' || level === 'HIGH THREAT')         return '#f87171'

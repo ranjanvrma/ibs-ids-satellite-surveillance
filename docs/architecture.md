@@ -31,7 +31,7 @@ im1 (baseline) ──┐
                   ├── ORB Alignment ──► Normalized Pair ──► SSIM Diff Map
 im2 (current)  ──┘                                              │
                                                                 ▼
-                                                      Otsu Threshold (BINARY_INV)
+                                              Adaptive threshold: mean − 0.5·std (BINARY_INV)
                                                                 │
                                                                 ▼
                                                     Morphological Cleanup (Open + Close)
@@ -45,7 +45,7 @@ im2 (current)  ──┘                                              │
                                     AND(SSIM mask, edge zone)
                                               │
                                               ▼
-                                    Contour Filtering (min 400px²)
+                                    Contour Filtering (min 500px²)
                                               │
                                               ▼
                                     Color-coded overlay saved to outputs/
@@ -59,7 +59,7 @@ im2 (current)  ──┘                                              │
 
 - **SSIM** (Structural Similarity Index) on CLAHE-normalised, blurred images
   produces a diff map where dark pixels = structurally different regions.
-  `THRESH_BINARY_INV + THRESH_OTSU` flags these dark regions as changes.
+  `THRESH_BINARY_INV` at `mean − 0.5·std` of the diff map flags these dark regions as changes.
 
 - **Edge refinement** clips the coarse SSIM blob to actual structural boundaries.
   Canny edges in im2 that don't exist in im1 mark new buildings/roads.
@@ -80,14 +80,14 @@ im2 (current)  ──┘                                              │
 Uploaded video
       │
       ▼
-Frame resize (854×480) ── YOLOv8n detection (classes: person, car, bus, truck, motorcycle)
+Frame resize (640×360) ── YOLOv8n detection (classes: person, car, bus, truck, motorcycle)
       │                           │
       │                           ▼
       │                    ByteTrack multi-object tracking (bytetrack.yaml)
       │                           │
       │                           ▼
       │                    LoiteringEngine
-      │                    - tracks per-ID position history
+      │                    - tracks per-ID position history (kept 1s after a missed detection)
       │                    - flags subjects stationary in restricted zone > 10s
       │                           │
       │                           ▼
@@ -96,14 +96,14 @@ Frame resize (854×480) ── YOLOv8n detection (classes: person, car, bus, tru
       │                    - loitering bonus: loiterers × 20
       │                    - tactical combo: vehicle + loiterer +25
       │                    - satellite multiplier: ×1.5 if recent anomalies
-      │                    - escalation: +0.3/frame sustained presence
+      │                    - escalation: +0.1/frame sustained presence (max +15)
       │                    - capped at 100
       │                           │
       ▼                           ▼
 HUD overlay ◄──────── Risk level + score written to frame
       │
       ▼
-imageio writer → outputs/processed_tactical.mp4
+imageio writer → outputs/processed_tactical_<id>.mp4 (unique per request, deleted after 1h)
 ```
 
 ### Risk levels
@@ -155,7 +155,7 @@ User selects map → frontend calls /analyze-satellite
 
 User uploads video → frontend POSTs to /analyze-video
                    → backend processes frame by frame
-                   → writes processed_tactical.mp4 to backend/outputs/
+                   → writes processed_tactical_<id>.mp4 to backend/outputs/
                    → returns { risk_level, risk_score, reasons, video_url, ... }
                    → frontend renders risk gauge + factors + inline video player
 ```

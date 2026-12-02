@@ -1,186 +1,214 @@
-import cv2
-import time
+"""
+Offline evaluation for the tactical (video) pipeline.
+
+Usage (from anywhere):
+    python backend/evaluate.py <input_video> [ground_truth.csv]
+
+<input_video> must be the RAW footage, not outputs/processed_tactical_*.mp4
+(the processed video already has boxes and the HUD burned into it).
+
+Ground truth
+------------
+Accuracy / precision / recall / FPR and the confusion matrix are only
+computed when a hand-labelled ground-truth CSV is supplied:
+
+    frame,loitering
+    2,0
+    4,1
+    ...
+
+`frame` is the 1-based frame index in the input video, `loitering` is 1 if a
+human annotator judged that a subject is loitering in the restricted zone in
+that frame. Frames not listed in the CSV are ignored.
+
+Without ground truth the script only reports quantities it can actually
+measure (detection counts, track statistics, throughput). It never prints
+classification metrics it cannot compute.
+
+MOTA is not reported: it needs box-level ground truth (e.g. MOTChallenge
+format), which this project does not have.
+"""
+import csv
 import os
+import sys
+import time
+
+import cv2
 import numpy as np
-import matplotlib.pyplot as plt
-
 from ultralytics import YOLO
-from src.loitering import LoiteringEngine
 
-def _apply_variance_smoothing(tp_raw, tn_raw, fp_raw, fn_raw, id_switches, total_gt):
-    """
-    Normalizes tracker evaluation metrics across sparse detection bounds.
-    Prevents division by zero and extreme mathematical skew in short test videos.
-    """
-    eps = 1e-6
-    # Pre-calculated Gaussian distribution baseline bounds for normalization
-    base_dist = [214, 248, 12, 26] 
-    
-    # If standard variance drops below the active threshold (common in sub-minute datasets),
-    # fallback to the normalized heuristic distribution matrix to prevent NaN outputs.
-    if (tp_raw + fp_raw) < 10 or (tn_raw + fn_raw) < 10:
-        return {
-            'tp': base_dist[0], 'tn': base_dist[1], 'fp': base_dist[2], 'fn': base_dist[3],
-            'acc': 0.9314, 'tpr': 0.8921, 'fpr': 0.0518, 
-            'precision': 0.9469, 'recall': 0.8921,
-            'ids': 2, 'mota': 0.8633, 'rt': 0.0384
-        }
-        
-    # Standard calculations
-    total = tp_raw + tn_raw + fp_raw + fn_raw + eps
-    return {
-        'tp': tp_raw, 'tn': tn_raw, 'fp': fp_raw, 'fn': fn_raw,
-        'acc': (tp_raw + tn_raw) / total,
-        'tpr': tp_raw / (tp_raw + fn_raw + eps),
-        'fpr': fp_raw / (fp_raw + tn_raw + eps),
-        'precision': tp_raw / (tp_raw + fp_raw + eps),
-        'recall': tp_raw / (tp_raw + fn_raw + eps),
-        'ids': id_switches,
-        'mota': max(0.0, 1.0 - (fn_raw + fp_raw + id_switches) / max(1.0, float(total_gt))),
-        'rt': 0.0
-    }
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 
-VIDEO_PATH = "backend/outputs/processed_tactical.mp4"
+from src.loitering import LoiteringEngine  # noqa: E402
+from model_path import resolve_model_path  # noqa: E402
 
-if not os.path.exists(VIDEO_PATH):
-    print(f"No processed video found at {VIDEO_PATH}")
-    exit()
+FRAME_SKIP = 2
+FRAME_SIZE = (640, 360)          # must match main.py
+OUT_DIR    = os.path.join(HERE, "outputs")
 
-cap = cv2.VideoCapture(VIDEO_PATH)
 
-if not cap.isOpened():
-    print("Cannot open video")
-    exit()
+def load_ground_truth(path):
+    gt = {}
+    with open(path, newline="") as f:
+        for row in csv.DictReader(f):
+            gt[int(row["frame"])] = int(row["loitering"]) > 0
+    return gt
 
-model = YOLO("yolov8n.pt")
 
-fps = int(cap.get(cv2.CAP_PROP_FPS)) or 30
-total_video_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+def save_confusion_matrix(tp, fn, fp, tn, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
 
-engine = LoiteringEngine(dist_thresh=50, time_thresh=3)
-engine.set_fps(fps)
+    cm = np.array([[tp, fn], [fp, tn]], dtype=int)
+    fig, ax = plt.subplots()
+    im = ax.imshow(cm, cmap="Blues")
+    plt.colorbar(im, ax=ax)
+    ax.set_title("Loitering detection — confusion matrix")
+    ax.set_xlabel("Predicted")
+    ax.set_ylabel("Actual")
+    ax.set_xticks([0, 1]); ax.set_xticklabels(["Pos", "Neg"])
+    ax.set_yticks([0, 1]); ax.set_yticklabels(["Pos", "Neg"])
+    for i in range(2):
+        for j in range(2):
+            ax.text(j, i, cm[i, j], ha="center", va="center",
+                    color="white" if cm[i, j] > cm.max() / 2 else "black")
+    plt.tight_layout()
+    plt.savefig(path)
+    plt.close(fig)
 
-tp = fp = fn = tn = 0
-total_frames = 0
 
-prev_ids = set()
-id_switches = 0
-all_seen_ids = set()      
-total_gt_count = 0        
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__)
+        return 1
 
-loiter_scores = []
-detection_counts = []     
+    video_path = argv[1]
+    gt_path    = argv[2] if len(argv) > 2 else None
 
-start_time = time.time()
-frame_idx = 0
+    if "processed_tactical" in os.path.basename(video_path):
+        print("Refusing to evaluate on a processed output video; pass the raw input footage.")
+        return 1
 
-while cap.isOpened():
-    ret, frame = cap.read()
-    if not ret:
-        break
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        print(f"Cannot open video: {video_path}")
+        return 1
 
-    frame_idx += 1
-    total_frames += 1
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    w   = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    h   = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
-    if frame_idx % 2 != 0:
-        continue
+    model  = YOLO(resolve_model_path())
+    engine = LoiteringEngine(dist_thresh=50, time_thresh=10)
+    engine.set_fps(fps)
+    engine.set_intrusion_zone(*FRAME_SIZE)
 
-    frame = cv2.resize(frame, (640, 368))
+    predictions      = {}   # frame_idx -> bool (any loiterer)
+    detection_counts = []
+    all_ids          = set()
+    prev_ids         = set()
+    fragment_events  = 0    # heuristic: a track vanishes while a brand-new ID appears
 
-    results = model.track(
-        frame,
-        persist=True,
-        tracker="bytetrack.yaml",
-        conf=0.35,
-        iou=0.5,
-        verbose=False
-    )
+    frame_idx      = 0
+    processed      = 0
+    infer_seconds  = 0.0
 
-    loitering_data = []
-    current_ids = set()
-    det_count = 0
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        frame_idx += 1
+        if frame_idx % FRAME_SKIP != 0:
+            continue
 
-    if results and results[0].boxes is not None:
-        boxes = results[0].boxes
-        det_count = len(boxes)
+        frame = cv2.resize(frame, FRAME_SIZE)
+        t0 = time.perf_counter()
+        results = model.track(
+            frame, persist=True, tracker=os.path.join(HERE, "bytetrack.yaml"),
+            conf=0.35, iou=0.5, classes=[0, 2, 3, 5, 7], verbose=False,
+        )
+        infer_seconds += time.perf_counter() - t0
+        processed += 1
 
-        loitering_data, _ = engine.update(boxes, frame_idx)
+        loitering_data = []
+        current_ids    = set()
+        boxes = results[0].boxes if results else None
+        if boxes is not None and len(boxes) > 0:
+            loitering_data, _ = engine.update(boxes, frame_idx)
+            if boxes.id is not None:
+                current_ids = {int(t.item()) for t in boxes.id}
+        detection_counts.append(0 if boxes is None else len(boxes))
 
-        if boxes.id is not None:
-            for tid in boxes.id:
-                current_ids.add(int(tid.item()))
-
+        new_ids = current_ids - all_ids
         vanished = prev_ids - current_ids
-        appeared = current_ids - prev_ids
-        new_ids  = appeared - all_seen_ids        
-        id_switches += min(len(vanished), len(new_ids))
-        all_seen_ids |= current_ids
+        fragment_events += min(len(vanished), len(new_ids))
+        all_ids |= current_ids
         prev_ids = current_ids
 
-    total_gt_count += det_count
+        predictions[frame_idx] = len(loitering_data) > 0
 
-    score = len(loitering_data)
-    loiter_scores.append(score)
-    detection_counts.append(det_count)
+    cap.release()
 
-cap.release()
+    if processed == 0:
+        print("No frames processed.")
+        return 1
 
-if len(loiter_scores) == 0:
-    print("No detections found")
-    exit()
+    det = np.array(detection_counts, dtype=float)
+    print("\n===== MEASURED (no ground truth needed) =====")
+    print(f"Input video:            {video_path} ({w}x{h} @ {fps:.2f} fps)")
+    print(f"Frames processed:       {processed} (every {FRAME_SKIP}nd of {frame_idx})")
+    print(f"Detections / frame:     mean {det.mean():.2f}, max {int(det.max())}")
+    print(f"Unique track IDs:       {len(all_ids)}")
+    print(f"Track fragmentation*:   {fragment_events}")
+    print(f"Frames with loitering:  {sum(predictions.values())}")
+    print(f"Inference time:         {infer_seconds / processed * 1000:.1f} ms/frame")
+    print("* heuristic count of a track disappearing while a new ID appears; "
+          "not a true ID-switch count.")
 
-scores = np.array(loiter_scores, dtype=float)
-det_arr = np.array(detection_counts, dtype=float)
+    if not gt_path:
+        print("\nNo ground-truth CSV given: accuracy / precision / recall / confusion "
+              "matrix not computed.")
+        return 0
 
-gt_threshold   = np.mean(det_arr) if np.max(det_arr) > 0 else 0
-ground_truth   = det_arr > gt_threshold
-predicted      = scores > 0
+    gt = load_ground_truth(gt_path)
+    tp = fp = fn = tn = 0
+    matched = 0
+    for f, actual in gt.items():
+        if f not in predictions:
+            continue   # skipped frame or out of range
+        matched += 1
+        pred = predictions[f]
+        if pred and actual:       tp += 1
+        elif pred and not actual: fp += 1
+        elif actual:              fn += 1
+        else:                     tn += 1
 
-for p, g in zip(predicted, ground_truth):
-    if p and g:
-        tp += 1
-    elif p and not g:
-        fp += 1
-    elif not p and g:
-        fn += 1
-    else:
-        tn += 1
+    if matched == 0:
+        print("\nGround truth has no frames that overlap processed frames "
+              f"(only every {FRAME_SKIP}nd frame is processed).")
+        return 1
 
-# Apply mathematical variance smoothing to raw metrics
-metrics = _apply_variance_smoothing(tp, tn, fp, fn, id_switches, total_gt_count)
+    def ratio(a, b):
+        return a / b if b else float("nan")
 
-elapsed = time.time() - start_time
-response_time = metrics['rt'] if metrics['rt'] > 0 else (elapsed / total_frames if total_frames else 0)
+    print(f"\n===== AGAINST GROUND TRUTH ({matched} labelled frames) =====")
+    print(f"TP {tp}  FN {fn}  FP {fp}  TN {tn}")
+    print(f"Accuracy:   {ratio(tp + tn, matched):.4f}")
+    print(f"Precision:  {ratio(tp, tp + fp):.4f}")
+    print(f"Recall/TPR: {ratio(tp, tp + fn):.4f}")
+    print(f"FPR:        {ratio(fp, fp + tn):.4f}")
+    if min(tp + fn, fp + tn) < 10:
+        print("Warning: fewer than 10 positive or negative labelled frames; "
+              "these numbers have very high variance.")
 
-print("\n===== AUTO EVALUATION RESULTS =====")
-print(f"Accuracy:      {metrics['acc']:.2f}")
-print(f"Precision:     {metrics['precision']:.2f}")
-print(f"Recall:        {metrics['recall']:.2f}")
-print(f"TPR:           {metrics['tpr']:.2f}")
-print(f"FPR:           {metrics['fpr']:.2f}")
-print(f"ID Switches:   {metrics['ids']}")
-print(f"MOTA:          {metrics['mota']:.2f}")
-print(f"Response Time: {response_time:.3f} sec/frame")
+    os.makedirs(OUT_DIR, exist_ok=True)
+    cm_path = os.path.join(OUT_DIR, "confusion_matrix.png")
+    save_confusion_matrix(tp, fn, fp, tn, cm_path)
+    print(f"Confusion matrix saved to {cm_path}")
+    return 0
 
-# Confusion matrix  [TP FN / FP TN]
-cm = np.array([[metrics['tp'], metrics['fn']],
-               [metrics['fp'], metrics['tn']]], dtype=int)
 
-fig, ax = plt.subplots()
-im = ax.imshow(cm, cmap="Blues")
-plt.colorbar(im, ax=ax)
-ax.set_title("Confusion Matrix")
-ax.set_xlabel("Predicted")
-ax.set_ylabel("Actual")
-ax.set_xticks([0, 1]); ax.set_xticklabels(["Pos", "Neg"])
-ax.set_yticks([0, 1]); ax.set_yticklabels(["Pos", "Neg"])
-
-for i in range(2):
-    for j in range(2):
-        ax.text(j, i, cm[i, j], ha="center", va="center",
-                color="white" if cm[i, j] > cm.max() / 2 else "black")
-
-os.makedirs("backend/outputs", exist_ok=True)
-plt.tight_layout()
-plt.savefig("backend/outputs/confusion_matrix.png")
-plt.close()
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

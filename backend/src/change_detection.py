@@ -5,8 +5,9 @@ from skimage.metrics import structural_similarity as ssim
 
 
 class SatelliteChangeDetector:
-    def __init__(self):
-        os.makedirs("outputs/change_maps", exist_ok=True)
+    def __init__(self, output_dir="outputs/change_maps"):
+        self.output_dir = output_dir
+        os.makedirs(self.output_dir, exist_ok=True)
         self.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
         self.orb   = cv2.ORB_create(5000)
 
@@ -145,8 +146,12 @@ class SatelliteChangeDetector:
 
         final_output = cv2.addWeighted(heatmap_overlay, 0.5, img2_color, 0.5, 0)
 
+        filename  = os.path.basename(img1_path)
+        diff_path = os.path.join(self.output_dir, f"diff_{filename}")
+        if changes_found == 0 and os.path.exists(diff_path):
+            os.remove(diff_path)   # don't leave a stale map from an earlier run
         if changes_found > 0:
             filename = os.path.basename(img1_path)
-            cv2.imwrite(f"outputs/change_maps/diff_{filename}", final_output)
+            cv2.imwrite(os.path.join(self.output_dir, f"diff_{filename}"), final_output)
 
         return score, changes_found

@@ -1,4 +1,5 @@
-const BASE = 'http://localhost:8000'
+// Override with VITE_API_BASE in frontend/.env.local (e.g. VITE_API_BASE=http://192.168.1.10:8000)
+export const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000'
 
 export async function getSatelliteMaps() {
   const res = await fetch(`${BASE}/satellite-maps`)

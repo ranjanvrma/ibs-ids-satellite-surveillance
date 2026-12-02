@@ -1,8 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { Satellite, Play, AlertTriangle, CheckCircle, RefreshCw, ChevronDown, MapPin, FileImage } from 'lucide-react'
-import { getSatelliteMaps, analyzeSatellite } from '../api'
+import { getSatelliteMaps, analyzeSatellite, BASE } from '../api'
 
-const BASE = 'http://localhost:8000'
 
 export default function SatellitePage() {
   const [maps, setMaps]               = useState([])
@@ -17,7 +16,7 @@ export default function SatellitePage() {
   useEffect(() => {
     getSatelliteMaps()
       .then(d => setMaps(d.maps || []))
-      .catch(() => setError('Cannot reach backend at localhost:8000'))
+      .catch(() => setError(`Cannot reach backend at ${BASE}`))
       .finally(() => setMapsLoading(false))
   }, [])
 

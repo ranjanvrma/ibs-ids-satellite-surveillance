@@ -4,85 +4,29 @@ __pycache__/
 .venv/
 venv/
 
-# Model weights — too large for git
+# Model weights — too large for git (download instructions in README)
 *.pt
 *.pth
 models/
 
-# Data — satellite images can be hundreds of MB
+# Data — satellite images and sample videos can be hundreds of MB
 data/
 
-# Outputs — generated at runtime
+# Runtime-generated
 backend/outputs/
 backend/temp_uploads/
+outputs/
+
+# Sample / processed videos
+*.mp4
+*.avi
+*.mov
 
 # Frontend
 frontend/node_modules/
 frontend/dist/
+frontend/.env.local
 
 # OS
 .DS_Store
 Thumbs.db
-```
-
----
-
-**README.md structure** I'd recommend:
-```
-# IBS-IDS — Intelligent Border Surveillance
-
-> AI-powered surveillance combining satellite change detection 
-> with real-time tactical video analytics.
-
-## Demo
-[screenshots or GIF here]
-
-## Features
-- Satellite change detection (ORB + SSIM + Edge refinement)
-- Video analytics (YOLOv8n + ByteTrack)
-- Risk fusion engine
-- Real-time command dashboard
-
-## Tech Stack
-Backend: FastAPI · OpenCV · YOLOv8n · ByteTrack · scikit-image
-Frontend: React · Vite · Tailwind CSS
-
-## Setup
-### Backend
-### Frontend
-
-## Project Structure
-[link to docs/architecture.md]
-
-## v1.0 — March 2026
-
-# Temp uploads — runtime generated, never commit
-backend/temp_uploads/
-
-# Processed outputs — runtime generated
-backend/outputs/
-outputs/
-
-# Python cache
-backend/__pycache__/
-backend/src/__pycache__/
-
-# Model weights
-models/yolov8n.pt
-*.pt
-
-# Virtual environment
-venv/
-
-# Frontend dependencies and build
-frontend/node_modules/
-frontend/dist/
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Sample videos
-*.mp4
-*.avi
-*.mov
